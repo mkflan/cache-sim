@@ -49,35 +49,37 @@ Snapshot of `master` at `a65fbf1` (2026-12-23), read on 2026-12-27. Re-check bef
   top-level core, CSRs or cycle counter. So there is no memory interface to trace yet.
 - The repo has its own `CLAUDE.md`, not yet read.
 
-## Current state (2026-12-27)
+## Current state (2026-12-28)
 
 All code is in `src/main.rs`.
 
 - Constants: 4 sets, 16-byte lines, 32-bit addresses (4 offset, 2 index, 26 tag bits).
 - `MemoryAddress`: newtype over `u32` with offset, index and tag extraction.
 - `CacheLine`: `valid`, `tag`, 16 bytes of `data`.
-- `Cache`: direct-mapped array of lines, with lookup (`search_cache`).
-- `main`: creates a cache and RNG; the address-decoding demo is commented out.
-- Not yet present: filling or evicting lines, hit/miss statistics, a timing model, trace input,
-  tests.
+- `Cache { lines, stats }` (not `Copy`, on purpose): direct-mapped. `search_cache(&self)` checks
+  `valid` and tag; `fill_line(&mut self)` installs a tag and returns the evicted tag;
+  `access(&mut self)` does lookup + fill-on-miss + counting, returning `AccessOutcome`
+  (`Hit` / `Miss { evicted_tag }`). `CacheStats` holds hits/misses and `hit_rate()`.
+- No memory model: `data` is never written.
+- `main`: replays a hard-coded address trace and prints each outcome and the totals (the
+  address-decoding demo is still commented out).
+- Tests (`#[cfg(test)]`): field extraction, empty cache never hits, same-line hit, conflict eviction.
+- Not yet present: a timing model, trace file input, a memory model.
 
 Dependency: `rand` 0.10.2. Rust edition 2024.
 
 ## Known issues (not yet fixed)
 
-- `extract_index` shifts by `INDEX_BITS` instead of `OFFSET_BITS`.
-- `search_cache` does not check the `valid` bit.
 - `#![allow(unused)]` hides warnings; `std::ops::Deref` is imported but unused.
-- `Cache` methods take `self` by value, so each call copies the cache. Filling lines will need
-  `&mut self`.
+- Nothing has been compiled or tested since 2026-12-28's changes (cargo blocked; see Environment).
 
 ## Environment
 
 - The user may work across several environments, so avoid machine-specific paths and commands.
   Currently Windows 11 (PowerShell), with WSL installed.
 - The user will make sure Git and the Rust toolchain are installed on each system.
-- On 2026-12-27, `cargo` and `git` were not on PATH in Claude's shell, nor in their usual install
-  locations. Code has not been built or run by Claude.
+- On 2026-12-28, `git` works in Claude's shell; `cargo` is on PATH but blocked by Windows
+  Application Control (os error 4551). Code has not been built or run by Claude.
 
 ## Open questions
 
@@ -93,7 +95,17 @@ Dependency: `rand` 0.10.2. Rust edition 2024.
 
 Record what the user has shown they understand, and what to revisit.
 
-- None checked yet.
+- Address decomposition: understands the index sits above the offset bits, so the shift is
+  `OFFSET_BITS` (fixed `extract_index` themselves). Slip: called index `0b11` "set 4"; sets are
+  0-indexed, so it is set 3.
+- Valid bit: understands a zeroed tag is a legitimate tag, so a tag match alone can falsely hit on
+  an empty line; fixed `search_cache` themselves to require `valid`.
+- Borrowing: saw that by-value `self` on a `Copy` type mutates a throwaway copy. First suggested
+  `&self` for mutation; corrected to `&mut self`, and then reasoned correctly that `access` needs
+  `&mut self` (it must cover the miss path).
+- Hits, misses and evictions: after a few tries, correctly traced all nine accesses of the demo
+  trace by writing out tag/index/offset in binary. Earlier slips: treating the incoming tag as the
+  evicted one, and assuming a block loaded earlier is still present. Writing it out works well.
 
 ## Session log
 
@@ -103,3 +115,15 @@ Record what the user has shown they understand, and what to revisit.
   - **Next:** install Git and Rust; the user answers the `extract_index` and `valid` bit
     questions (both still open); then fix both bugs, add line filling with hit/miss reporting, and
     write tests.
+- **2026-12-28:** Walked through the two open questions; the user fixed `extract_index` and the
+  `valid` check in `search_cache` themselves (reviewed via `git diff`, both correct). `cargo` is
+  now on PATH but blocked by Windows Application Control (os error 4551), so still unbuilt.
+  Then Claude added `AccessOutcome`, `CacheStats`, `fill_line`, `access`, a hard-coded trace demo
+  in `main` and four tests; dropped `Copy` from `Cache`. Unbuilt. The user extended the demo trace
+  with `0x50` and `0x08` and predicted its full output by hand.
+  Session ended with the changes uncommitted.
+  - **Next:** get `cargo` working (unblock it, or install Rust in WSL), then run `cargo test` and
+    `cargo run` and compare with the user's hand trace (2 hits, 7 misses). Then add a timing model
+    (e.g. hit = 1 cycle, miss = 100) and a small Prime+Probe experiment. Trace format still open.
+  - **Questions left with the user:** after Prime+Probe over all 4 sets, only set 2 is slow: what
+    does the attacker learn about the victim's address, and which of tag/index/offset stay hidden?
